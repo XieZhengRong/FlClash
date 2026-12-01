@@ -90,7 +90,7 @@ class _CoreContainerState extends ConsumerState<CoreManager>
       },
     );
     ref.listenManual(mitmModulesProvider, (prev, next) {
-      if (mitmFeature &&
+      if (rsFeature &&
           prev?.value != null &&
           next.hasValue &&
           ref.read(patchClashConfigProvider).mitm.enable) {
@@ -111,6 +111,9 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     ref.listenManual(coreStatusProvider, (prev, next) {
       if (next == CoreStatus.connected && prev != CoreStatus.connected) {
         _syncLogStream();
+      }
+      if (prev == CoreStatus.connected && next != CoreStatus.connected) {
+        ref.read(requestsProvider.notifier).closeAll();
       }
     }, fireImmediately: true);
   }
@@ -141,7 +144,9 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     }
     _trafficCaptureRunning = true;
     try {
-      final connections = await _core.getConnections();
+      final connections = await _core.getConnectionsWith(
+        (connections) => connections,
+      );
       if (mounted) {
         await _trafficTracker.observeSnapshot(connections);
       }
@@ -204,7 +209,9 @@ class _CoreContainerState extends ConsumerState<CoreManager>
 
   @override
   void onRequest(TrackerInfo trackerInfo) async {
-    _trafficTracker.observeStart(trackerInfo);
+    if (trackerInfo.failure == null) {
+      _trafficTracker.observeStart(trackerInfo);
+    }
     ref.read(requestsProvider.notifier).addRequest(trackerInfo);
     ref.read(requestCountProvider.notifier).update((count) => count + 1);
     super.onRequest(trackerInfo);
@@ -214,6 +221,12 @@ class _CoreContainerState extends ConsumerState<CoreManager>
   void onRequestTraffic(Map<String, RequestTraffic> traffic) {
     ref.read(requestsProvider.notifier).updateTraffic(traffic);
     super.onRequestTraffic(traffic);
+  }
+
+  @override
+  void onRequestsClosed(Set<String> ids) {
+    ref.read(requestsProvider.notifier).close(ids);
+    super.onRequestsClosed(ids);
   }
 
   @override
@@ -245,6 +258,8 @@ class _CoreContainerState extends ConsumerState<CoreManager>
       return;
     }
     ref.read(coreStatusProvider.notifier).value = CoreStatus.disconnected;
+    ref.read(coreStopReasonProvider.notifier).value = message;
+    ref.read(setupActionProvider.notifier).onCoreLost();
     if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
       dialogs.showBanner(message, level: BannerLevel.error);
     }

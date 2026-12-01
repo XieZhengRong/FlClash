@@ -39,9 +39,9 @@ def resolve_messages(path):
 def main():
     upstream = sys.argv[1]
     result = git("merge", "--no-commit", "--no-ff", upstream, check=False)
-    if result.returncode not in (0, 1):
-        raise RuntimeError(result.stderr)
     conflicts = git("diff", "--name-only", "--diff-filter=U").stdout.splitlines()
+    if result.returncode != 0 and not conflicts:
+        raise RuntimeError(result.stderr or result.stdout)
     try:
         for path in conflicts:
             if path.startswith(".github/workflows/"):
@@ -49,8 +49,11 @@ def main():
             elif path.startswith("arb/") and path.endswith(".arb"):
                 resolve_messages(path)
             elif "/generated/" in path or path.startswith("lib/l10n/") or path == "pubspec.lock":
-                git("checkout", "--theirs", "--", path)
-                git("add", path)
+                if git("cat-file", "-e", f":3:{path}", check=False).returncode == 0:
+                    git("checkout", "--theirs", "--", path)
+                    git("add", path)
+                else:
+                    git("rm", "--", path)
             else:
                 raise RuntimeError(f"Manual source integration required: {path}")
         git("restore", "--source=HEAD", "--staged", "--worktree", "--", ".github/workflows")
